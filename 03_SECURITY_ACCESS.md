@@ -382,6 +382,41 @@ from a genuine attested state. If TEE infrastructure is unavailable: keep the
 abstraction, run development isolation, document the blocker in `STATUS.md`,
 never fake attestation, and do not let it block core development.
 
+### How the rule is enforced (C9-03)
+
+Not by convention. `backend/security/attestation.py` puts the honesty in the
+types: there is no boolean named `attested` anywhere, only an
+`AttestationState`, and its one positive member is reachable **only** by handing
+`verify()` a document that a real verifier accepted. No setting, environment
+variable, or argument reaches it, and
+`tests/security/test_attestation_honesty.py` asserts that both behaviourally and
+structurally over the module's source — so a path added later that returns the
+state from somewhere else fails there rather than shipping.
+
+Three consequences worth stating:
+
+* **No verifier ships in this repository, on purpose.** A verifier must check a
+  COSE_Sign1 signature against the AWS Nitro Enclaves root certificate. One
+  written with no enclave to produce a genuine document would be tested only
+  against inputs its author invented — a signature check that has never checked
+  a signature. Its absence is the accurate state; `install_verifier()` is the
+  seam a real deployment uses.
+* **A debug-mode enclave never verifies.** `nitro-cli run-enclave --debug-mode`
+  produces an attestation document whose PCRs are entirely zeroes, and AWS states
+  such a document cannot be used for cryptographic attestation. This is the most
+  plausible route to a false claim in practice, so `verify()` rejects all-zero
+  measurements before a verifier sees them.
+* **Asking for confidential execution never silently downgrades.**
+  `select_executor(..., confidential=True)` on a machine with no enclave returns
+  a provider that refuses to run, not `DevelopmentIsolatedExecutor` wearing a
+  stronger name. A deployment that believed its credentials were used inside an
+  enclave when they were not would have no way to notice.
+
+The security page reads all of this from `GET /security/posture` rather than
+from literals in a component. Its rows were hardcoded strings until C9-03 —
+strings that happened to be true, which meant the page could not be wrong, and a
+page that cannot be wrong is not reporting anything.
+
 ---
 
 ## 8. Model security

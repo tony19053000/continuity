@@ -13,7 +13,7 @@
  *   "Not Configured" because no attestation exists — §7's honesty rule.
  */
 
-import { listFindings } from "../lib/api";
+import { getSecurityPosture, listFindings, type PostureRow } from "../lib/api";
 import { useApi } from "../lib/useApi";
 import {
   Badge,
@@ -30,27 +30,26 @@ export function SecurityPage({ projectId }: { projectId: string }) {
     () => listFindings(projectId),
     [projectId],
   );
+  const posture = useApi(() => getSecurityPosture(), []);
 
   return (
     <div className="space-y-6">
       <Card title="Security posture">
-        <dl className="space-y-2 text-sm">
-          <Row
-            label="Secret filtering"
-            value="Active — before context construction, before storage, before display"
-          />
-          <Row
-            label="Policy enforcement"
-            value="Deterministic — backend/security/policy.py decides; agents recommend"
-          />
-          <Row
-            label="Secure execution"
-            value="Development Isolation — process isolation, not sandboxing"
-          />
-          {/* Not a placeholder. No attestation exists, and claiming one would
-              violate 03_SECURITY_ACCESS.md §7. */}
-          <Row label="TEE attestation" value="Not Configured" tone="neutral" />
-        </dl>
+        {/* Read from the backend, never written here. These rows used to be
+            hardcoded strings that happened to be true — which meant the page
+            could not be wrong, and a page that cannot be wrong is not
+            reporting anything (03_SECURITY_ACCESS.md §11). */}
+        {posture.loading ? (
+          <Loading label="security posture" />
+        ) : posture.error ? (
+          <Failed error={posture.error} />
+        ) : posture.data ? (
+          <dl className="space-y-2 text-sm">
+            {posture.data.rows.map((row) => (
+              <Row key={row.label} row={row} />
+            ))}
+          </dl>
+        ) : null}
       </Card>
 
       <Card title="Findings">
@@ -112,21 +111,35 @@ export function SecurityPage({ projectId }: { projectId: string }) {
   );
 }
 
-function Row({
-  label,
-  value,
-  tone = "success",
-}: {
-  label: string;
-  value: string;
-  tone?: "success" | "neutral";
-}) {
+function Row({ row }: { row: PostureRow }) {
   return (
-    <div className="flex items-start justify-between gap-4 border-b border-neutral-100 pb-2 last:border-0 dark:border-neutral-800">
-      <dt className="text-neutral-500 dark:text-neutral-400">{label}</dt>
-      <dd className="text-right">
-        <Badge tone={tone}>{value}</Badge>
-      </dd>
+    <div className="border-b border-neutral-100 pb-2 last:border-0 dark:border-neutral-800">
+      <div className="flex items-start justify-between gap-4">
+        <dt className="text-neutral-500 dark:text-neutral-400">{row.label}</dt>
+        <dd className="text-right">
+          <Badge tone={toneFor(row.tone)}>{row.value}</Badge>
+        </dd>
+      </div>
+      {row.detail ? (
+        <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+          {row.detail}
+        </p>
+      ) : null}
+      <p className="mt-0.5 font-mono text-[11px] text-neutral-400 dark:text-neutral-500">
+        {row.source}
+      </p>
     </div>
   );
+}
+
+/**
+ * The backend decides the tone. This only maps its vocabulary onto the badge's.
+ *
+ * Anything unrecognised is `neutral`, never `success`: a tone this page did not
+ * expect must not render as a green check.
+ */
+function toneFor(tone: string): "success" | "neutral" | "attention" {
+  if (tone === "good") return "success";
+  if (tone === "attention") return "attention";
+  return "neutral";
 }

@@ -400,3 +400,29 @@ export interface RunNowResult {
 
 export const runProjectNow = (projectId: string): Promise<RunNowResult> =>
   request<RunNowResult>(`/projects/${projectId}/run`, { method: "POST" });
+
+/** One security claim, and where the backend read it from. */
+export interface PostureRow {
+  label: string;
+  value: string;
+  /** The module or record the value came from, so a reader can check it. */
+  source: string;
+  tone: string;
+  detail: string;
+}
+
+/**
+ * What the deployment can honestly claim about itself.
+ *
+ * `attestation_state` is carried separately from the rows on purpose: a client
+ * that decided "is this attested?" by matching a human-readable string would be
+ * one wording change away from claiming something untrue.
+ */
+export interface SecurityPosture {
+  rows: PostureRow[];
+  attestation_state: string;
+  attestation_reason: string;
+}
+
+export const getSecurityPosture = (): Promise<SecurityPosture> =>
+  request<SecurityPosture>("/security/posture");

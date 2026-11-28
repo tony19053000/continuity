@@ -245,20 +245,72 @@ describe("Runs", () => {
   });
 });
 
+const POSTURE = {
+  rows: [
+    {
+      label: "Secure execution",
+      value: "DevelopmentIsolatedExecutor",
+      source: "backend/shared/execution.py",
+      tone: "good",
+      detail: "Process isolation, not sandboxing.",
+    },
+    {
+      label: "TEE attestation",
+      value: "Not Configured",
+      source: "backend/security/attestation.py",
+      tone: "neutral",
+      detail: "no attestation document was produced on this machine",
+    },
+  ],
+  attestation_state: "not_configured",
+  attestation_reason: "no attestation document was produced on this machine",
+};
+
 describe("SecurityPage", () => {
-  it("reports attestation as not configured", async () => {
-    // 03_SECURITY_ACCESS.md §7: never claim an attested state without one.
+  it("reports the posture the backend gave it, and names each source", async () => {
+    // These rows used to be hardcoded strings that happened to be true, which
+    // meant the page could not be wrong — and a page that cannot be wrong is
+    // not reporting anything (03_SECURITY_ACCESS.md §11).
     vi.spyOn(api, "listFindings").mockResolvedValue([]);
+    vi.spyOn(api, "getSecurityPosture").mockResolvedValue(POSTURE);
 
     render(<SecurityPage projectId={PROJECT_ID} />);
 
     expect(await screen.findByText("Not Configured")).toBeInTheDocument();
+    expect(screen.getByText("DevelopmentIsolatedExecutor")).toBeInTheDocument();
     expect(
-      screen.getByText(/process isolation, not sandboxing/),
+      screen.getByText("backend/security/attestation.py"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/no attestation document was produced/),
     ).toBeInTheDocument();
   });
 
+  it("renders an unrecognised tone as neutral rather than as a green check", async () => {
+    // §7's honesty rule at the last place it can be broken. A backend row whose
+    // tone this page does not know about must not become a success badge.
+    vi.spyOn(api, "listFindings").mockResolvedValue([]);
+    vi.spyOn(api, "getSecurityPosture").mockResolvedValue({
+      ...POSTURE,
+      rows: [
+        {
+          label: "TEE attestation",
+          value: "Not Configured",
+          source: "backend/security/attestation.py",
+          tone: "something-this-page-has-never-heard-of",
+          detail: "",
+        },
+      ],
+    });
+
+    render(<SecurityPage projectId={PROJECT_ID} />);
+
+    const badge = await screen.findByText("Not Configured");
+    expect(badge.className).not.toMatch(/green|emerald/);
+  });
+
   it("shows both verdicts and marks a disagreement", async () => {
+    vi.spyOn(api, "getSecurityPosture").mockResolvedValue(POSTURE);
     vi.spyOn(api, "listFindings").mockResolvedValue([
       {
         id: "f1",
@@ -285,6 +337,7 @@ describe("SecurityPage", () => {
     // A run makes several patches. A finding against one the Red Team rejected
     // is a record of why it was rejected, not a defect in the code being
     // delivered — and must not read as one.
+    vi.spyOn(api, "getSecurityPosture").mockResolvedValue(POSTURE);
     vi.spyOn(api, "listFindings").mockResolvedValue([
       {
         id: "f1",

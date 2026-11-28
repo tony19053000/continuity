@@ -11,7 +11,7 @@ Two numbers, because one of them hid a real gap before and must not again.
 
 | Measure | Value | What it means |
 | --- | --- | --- |
-| **Tickets delivered** | **93%** | C0-01 … C8-06, C9-01, C9-02 and C9-05 are done and reviewer-passed. Three Phase 9 tickets remain. |
+| **Tickets delivered** | **96%** | C0-01 … C8-06, C9-01, C9-02, C9-03 and C9-05 are done and reviewer-passed. C9-04 and C9-06 remain. |
 | **End-to-end readiness** | **works, unattended** | A real repository can be imported through the UI and reach a pull request with no database seeding and no human in the loop except where policy demands one. |
 
 Phases 0–8 are complete, and the loop between them is now closed. Continuity
@@ -37,7 +37,7 @@ stored record. Test suite has **zero skips**.
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 9 — Production security + frontend + polish |
-| Current ticket | C9-04 (full frontend) — next. C9-03 (TEE) is deferred by the project owner. |
+| Current ticket | C9-04 (full frontend) — the project owner is designing it. C9-06 is the final gate. |
 | Last updated | 2026-09-12 |
 
 ---
@@ -61,10 +61,10 @@ stored record. Test suite has **zero skips**.
 
 ## Tickets
 
-**Completed:** C0-01 … C0-04, C1-01 … C1-07, C2-01 … C2-08, C3-01 … C3-06, C4-01 … C4-04, C5-01 … C5-05, C6-01 … C6-04, C7-01 … C7-04, C8-01 … C8-06, C9-01, C9-02, C9-05
+**Completed:** C0-01 … C0-04, C1-01 … C1-07, C2-01 … C2-08, C3-01 … C3-06, C4-01 … C4-04, C5-01 … C5-05, C6-01 … C6-04, C7-01 … C7-04, C8-01 … C8-06, C9-01, C9-02, C9-03, C9-05
 **In progress:** none
 **Next:** C9-04 — see `05_FEATURE_TICKETS.md`
-**Pending:** C9-03 (deferred), C9-04, C9-06
+**Pending:** C9-04, C9-06
 
 ---
 
@@ -107,41 +107,79 @@ redirect → 422, unauthenticated `/auth/me` and `/auth/logout` → 401).
 Sign-in is verified as far as it can be without a human completing a Google
 consent screen. That last step is a manual check, not an automatable one.
 
-### B-04 · No TEE / Nitro Enclave infrastructure — **OPEN**
+### B-04 · No Nitro Enclave hardware — **OPEN**, and precisely scoped
 
-**Corrected 2026-09-11.** This entry previously said "the
-`ConfidentialExecutionProvider` abstraction is built" and "the UI reports
-`TEE Attestation: Not Configured`". **Both were false**, and they contradicted
-the Security state table below, which has said "Not built" since Phase 6. The
-entry was written in Phase 0 describing the intended handling and was never
-corrected as the phases passed. Caught by grepping the codebase for the thing it
-claimed existed.
+**Updated 2026-09-12 (C9-03).** The software half of C9-03 is done and
+reviewer-passed. What remains open is hardware, and only hardware.
 
-**What actually exists today:**
+**What exists now:**
 
-| Claim | Reality |
+| Piece | State |
 | --- | --- |
-| `ConfidentialExecutionProvider` protocol | **Does not exist.** No such name anywhere in `backend/` |
-| `AttestationDocument` | **Does not exist** |
-| `backend/security/attestation.py` | **Does not exist** |
-| A UI reporting attestation state | **Does not exist** — the frontend is three components |
-| `DevelopmentIsolatedExecutor` | **Exists and works** (C6-01). Process isolation, not sandboxing, and it says so |
+| `ConfidentialExecutionProvider` protocol | **Exists** — `backend/shared/execution.py` |
+| `NitroEnclaveExecutor` | **Exists**, and every method raises. It satisfies the protocol so provider selection is real and testable; it refuses to run so it cannot be mistaken for a working enclave |
+| `backend/security/attestation.py` | **Exists** — `AttestationState`, `AttestationDocument`, `verify()`, and no route to a verified state except a real document a real verifier accepted |
+| The cannot-fake-attestation test | **Exists** — `tests/security/test_attestation_honesty.py`, 19 tests, behavioural *and* structural |
+| The security page | **Reads the backend.** Its rows used to be hardcoded strings that happened to be true |
+| `DevelopmentIsolatedExecutor` | **Exists and is unchanged**, still the default, still described as process isolation rather than sandboxing |
 
-**Impact:** C9-03 is entirely unstarted, not partly done. It has to build the
-abstraction *and* the honesty guarantees, not just wire up hardware.
+**What Continuity claims today:** `TEE attestation: Not Configured`, sourced from
+`backend/security/attestation.py` and displayed with its reason —
+"no attestation document was produced on this machine". No attestation claim
+appears anywhere, and a test scans `backend/` and `apps/web/` for the phrases
+that would constitute one.
 
-**What is true and matters:** nothing anywhere claims attestation, because
-nothing mentions attestation at all. The honesty rule in
-`03_SECURITY_ACCESS.md` §7 is not violated — it is simply not yet exercised.
+**The blocker, stated exactly.** An attestation document can only be requested
+*from inside an enclave*, through the Nitro Enclaves SDK's
+`get-attestation-document` API. It is a COSE_Sign1 document signed by the Nitro
+Hypervisor. There is no way to obtain one from a development machine, and
+therefore no way to write or test a verifier against a genuine input here. That
+is why `AttestationVerifier` is a protocol with no implementation in this
+repository: a signature check that has never checked a real signature is a
+decorative control, and shipping one would be the exact failure
+`03_SECURITY_ACCESS.md` §7 exists to prevent.
 
-**Handling:** C9-03 builds `ConfidentialExecutionProvider`,
-`backend/security/attestation.py`, and the test that asserts no code path can
-report an attested state without a verified document. Hardware-backed
-attestation on AWS Nitro Enclaves requires an EC2 instance type with enclave
-support (`m5.xlarge` or larger with `--enclave-options Enabled`), the
-`nitro-cli` toolchain, and a KMS key policy conditioned on the enclave's PCR
-measurements. None of that is provisioned, and it is not a prerequisite for the
-abstraction or the honesty tests.
+**Setup that would close it** (from the AWS Nitro Enclaves documentation, not
+from memory — sources below):
+
+1. **A parent instance with enclaves enabled.** Nitro Enclaves is supported on
+   most Nitro-based Intel, AMD, and Graviton instance types; the parent runs
+   Linux or Windows 2016+, and the enclave must run Linux. Launch with
+   `--enclave-options Enabled=true`, and install `nitro-cli`.
+2. **Build a signed enclave image.**
+   `nitro-cli build-enclave --docker-uri <image> --output-file continuity.eif
+   --private-key key.pem --signing-certificate certificate.pem`. The command
+   prints the measurements: PCR0 (the enclave image), PCR1 (kernel and boot
+   ramfs), PCR2 (the application), and PCR8 (the signing certificate) when
+   signed.
+3. **Pin a KMS key policy to those measurements.** Condition on
+   `kms:RecipientAttestation:PCR0` and `kms:RecipientAttestation:ImageSha384`,
+   and — AWS recommends this pairing for flexibility — `PCR3` (a SHA-384 of the
+   parent instance's IAM role ARN) and `PCR8`. KMS then permits `Decrypt`,
+   `GenerateDataKey`, and `GenerateRandom` only when the request carries an
+   attestation document whose measurements match.
+4. **Talk to the enclave over vsock.** An enclave has no persistent storage, no
+   interactive access, and no external networking; its only channel is a local
+   socket to its parent.
+5. **Implement and install an `AttestationVerifier`** that validates the
+   COSE_Sign1 signature against the AWS Nitro Enclaves root certificate and its
+   chain, and pass it to `install_verifier()`. That is the single seam; nothing
+   else in Continuity changes.
+
+**One trap worth recording, because it is how a false claim would actually
+happen.** An enclave launched with `--debug-mode` or `--attach-console` produces
+an attestation document whose PCRs are **entirely zeroes**, and AWS states such a
+document cannot be used for cryptographic attestation. Someone getting it working
+would very plausibly run in debug mode, see a real document with real structure,
+and ship. `verify()` rejects all-zero measurements before a verifier ever sees
+them, and a test covers it.
+
+**Impact on everything else: none.** Development isolation is the default, is
+unchanged, and is described honestly. Nothing is blocked on this.
+
+Sources: [Cryptographic attestation](https://docs.aws.amazon.com/enclaves/latest/user/set-up-attestation.html),
+[Using cryptographic attestation with AWS KMS](https://docs.aws.amazon.com/enclaves/latest/user/kms.html),
+[What is Nitro Enclaves?](https://docs.aws.amazon.com/enclaves/latest/user/nitro-enclave.html)
 
 ### B-05 · AgentCore reachable but not provisioned — **OPEN**, deliberate
 
@@ -268,7 +306,7 @@ Nothing above is claimed as working beyond what the live tests prove.
 | Untrusted external content | **Implemented** — C5-04 changelog containment, C8-06 webhook payloads treated as pointers rather than state |
 | ExecutionProvider | **Implemented** (C6-01) — argv-only, allowlisted, path-confined, credential-free environment |
 | Security review of the patch | **Implemented** (C8-01) — 13 finding categories, policy decides, disagreements persisted |
-| Confidential execution / TEE | **Not built.** `ExecutionProvider` exists and is process isolation, not sandboxing. No `ConfidentialExecutionProvider`, no attestation — see B-04 |
+| Confidential execution / TEE | **Abstraction built, hardware absent (C9-03).** `ConfidentialExecutionProvider` and `backend/security/attestation.py` exist; `NitroEnclaveExecutor` refuses to run rather than pretending; the security page reports `Not Configured` from the backend and a test makes an attested state unreachable without a verified document. See B-04 |
 | Committed secrets | None. Verified against the staged diff at each gate |
 
 ---

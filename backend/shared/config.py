@@ -241,6 +241,12 @@ class Settings(BaseSettings):
     #: project depends on is recorded as unmonitored, which is honest and
     #: also means nothing ever happens.
     PROVIDER_SPECS: dict[str, str] = Field(default_factory=dict)
+    #: C9-03. Ask for confidential execution. Off by default, and asking for
+    #: it on a machine with no enclave gives a provider that refuses to run
+    #: rather than one that quietly falls back — a deployment that believed
+    #: its credentials were used inside an enclave when they were not would
+    #: have no way to notice.
+    CONFIDENTIAL_EXECUTION: bool = False
     RELEASE_VERIFICATION_ENABLED: bool = False
     #: Whether a declared environment may resolve to a private, loopback, or
     #: link-local address. Off by default: without it, a manifest pointing at

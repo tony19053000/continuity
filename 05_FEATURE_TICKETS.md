@@ -919,7 +919,12 @@ attestation claim appears anywhere.
 **Tests:** provider-selection tests; the cannot-fake-attestation test.
 **Security:** `03_SECURITY_ACCESS.md` §7 honesty rule is enforced by test, not by
 convention.
-**Status:** PENDING
+**Status:** DONE — the software half. `backend/security/attestation.py`,
+`ConfidentialExecutionProvider` and `NitroEnclaveExecutor` in
+`backend/shared/execution.py`, `GET /security/posture`, and
+`tests/security/test_attestation_honesty.py`. The enclave hardware is not
+provisioned and cannot be from a development machine; B-04 records the exact
+blocker and the setup steps, and no attestation claim appears anywhere.
 
 ### C9-04 · Full frontend
 **Purpose:** Ship the product surface.

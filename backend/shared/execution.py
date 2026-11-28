@@ -49,6 +49,7 @@ from typing import Final, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from backend.security.attestation import AttestationDocument, AttestationUnavailable
 from backend.shared.errors import ContinuityError
 from backend.shared.redaction import contains_secret, detected_secret_kinds, redact
 
@@ -598,3 +599,109 @@ def _kill_group(process: asyncio.subprocess.Process) -> None:
         return
     with contextlib.suppress(ProcessLookupError):
         process.kill()
+
+
+# ---------------------------------------------------------------------------
+# Confidential execution (C9-03)
+# ---------------------------------------------------------------------------
+
+
+@runtime_checkable
+class ConfidentialExecutionProvider(Protocol):
+    """An executor that can prove what it is, not merely assert it.
+
+    The abstraction `03_SECURITY_ACCESS.md` §7 asks to exist from the start so
+    it is not retrofitted. It is an `ExecutionProvider` that additionally
+    produces an attestation document — a claim about the machine, signed by
+    something Continuity did not write.
+
+    Nothing in this repository implements it against real hardware, and
+    `NitroEnclaveExecutor` below is the honest placeholder rather than a
+    pretence: it refuses to run at all. The reason is in
+    `backend/security/attestation.py` — a confidential executor that could not
+    attest would be `DevelopmentIsolatedExecutor` wearing a stronger name, and
+    the name is what people read.
+    """
+
+    async def run(self, spec: CommandSpec) -> CommandResult: ...
+
+    async def attest(self) -> AttestationDocument: ...
+
+
+class EnclaveUnavailable(ContinuityError):
+    """Confidential execution was selected and the enclave is not there.
+
+    Deliberately fatal rather than a silent downgrade. A deployment that asked
+    for confidential execution and quietly received process isolation would
+    believe something untrue about where its credentials are being used, and it
+    would have no way to notice.
+    """
+
+    code = "enclave_unavailable"
+    status_code = 503
+    message = "Confidential execution was requested and no enclave is available."
+
+
+class NitroEnclaveExecutor:
+    """The shape a real confidential executor takes, and nothing more.
+
+    It satisfies `ConfidentialExecutionProvider` structurally, and every method
+    raises. That is the point: the abstraction exists so the seam is real and
+    provider selection can be written and tested today, while the class makes it
+    impossible to mistake for a working enclave.
+
+    What a real implementation requires is recorded in `STATUS.md` blocker B-04,
+    with the setup steps. Briefly: an enclave-capable EC2 instance, an enclave
+    image built with `nitro-cli` whose PCR measurements are known, a KMS key
+    policy conditioned on `kms:RecipientAttestation:PCR0`, and a vsock channel
+    between the parent instance and the enclave. None of it can be stood up from
+    a development machine, and none of it can be faked from one either.
+    """
+
+    #: Named so the security page can report the active provider class without
+    #: the API layer knowing anything about enclaves.
+    display_name = "Nitro Enclave (not available)"
+
+    def __init__(self, *, audit: ExecutionAudit) -> None:
+        self._audit = audit
+
+    async def run(self, spec: CommandSpec) -> CommandResult:
+        raise EnclaveUnavailable(
+            "No Nitro Enclave is available, so nothing can be executed "
+            "confidentially. See STATUS.md blocker B-04."
+        )
+
+    async def attest(self) -> AttestationDocument:
+        raise AttestationUnavailable(
+            "An attestation document can only be produced inside an enclave. "
+            "See STATUS.md blocker B-04."
+        )
+
+
+def select_executor(
+    workspace_root: Path,
+    *,
+    audit: ExecutionAudit,
+    confidential: bool = False,
+) -> ExecutionProvider:
+    """Choose the executor a deployment asked for.
+
+    Two providers, one seam, and no silent substitution in either direction:
+    asking for confidential execution on a machine without an enclave gives a
+    provider that refuses to run, not one that quietly runs anyway. A deployment
+    finds out at the first command rather than believing for months that its
+    credentials were used inside an enclave.
+    """
+    if confidential:
+        return NitroEnclaveExecutor(audit=audit)
+    return DevelopmentIsolatedExecutor(workspace_root, audit=audit)
+
+
+def active_executor_name(executor: object) -> str:
+    """The class actually in use, for the security page to report.
+
+    Read from the object rather than from configuration, so the page reports
+    what is running instead of what was asked for. The two differ exactly when
+    something has gone wrong, which is when the distinction matters.
+    """
+    return getattr(executor, "display_name", type(executor).__name__)
